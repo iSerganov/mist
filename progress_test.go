@@ -13,7 +13,10 @@ type ProgressSuite struct {
 	audioSuite
 }
 
-func TestProgressSuite(t *testing.T) { suite.Run(t, new(ProgressSuite)) }
+func TestProgressSuite(t *testing.T) {
+	t.Parallel()
+	suite.Run(t, new(ProgressSuite))
+}
 
 func (s *ProgressSuite) requireFormat(name string) {
 	s.requireLibav()

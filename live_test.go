@@ -18,7 +18,10 @@ type LiveSuite struct {
 	audioSuite
 }
 
-func TestLiveSuite(t *testing.T) { suite.Run(t, new(LiveSuite)) }
+func TestLiveSuite(t *testing.T) {
+	t.Parallel()
+	suite.Run(t, new(LiveSuite))
+}
 
 func (s *LiveSuite) SetupTest() { s.requireLibav() }
 

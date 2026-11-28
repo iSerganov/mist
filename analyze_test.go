@@ -18,6 +18,7 @@ type AnalyzeSuite struct {
 }
 
 func TestAnalyzeSuite(t *testing.T) {
+	t.Parallel()
 	suite.Run(t, &AnalyzeSuite{})
 }
 

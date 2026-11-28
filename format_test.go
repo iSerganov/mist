@@ -11,7 +11,10 @@ type FormatSuite struct {
 	suite.Suite
 }
 
-func TestFormatSuite(t *testing.T) { suite.Run(t, new(FormatSuite)) }
+func TestFormatSuite(t *testing.T) {
+	t.Parallel()
+	suite.Run(t, new(FormatSuite))
+}
 
 func (s *FormatSuite) SetupTest() {
 	if !av.Available() {

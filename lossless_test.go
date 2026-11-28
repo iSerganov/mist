@@ -17,7 +17,10 @@ type LosslessSuite struct {
 	audioSuite
 }
 
-func TestLosslessSuite(t *testing.T) { suite.Run(t, new(LosslessSuite)) }
+func TestLosslessSuite(t *testing.T) {
+	t.Parallel()
+	suite.Run(t, new(LosslessSuite))
+}
 
 func (s *LosslessSuite) requireFormat(name string) {
 	if !av.Available() {

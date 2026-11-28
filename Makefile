@@ -124,6 +124,12 @@ catch: build
 	./$(BIN) catch --input "$(INPUT)" --key "$(KEY)" --timeout "$(TIMEOUT)" \
 		$(if $(OUTDIR),--out-dir "$(OUTDIR)")
 
+# MIST_ADMIN_TOKEN=... make serve DIR=music KEY=keys/mist.pub DATA="hello" [ADDR=:8000]
+serve: build
+	@test -n "$(DIR)" -a -n "$(KEY)" -a -n "$(DATA)" || { echo "usage: MIST_ADMIN_TOKEN=<token> make serve DIR=<folder> KEY=<public key> DATA=<text> [ADDR=:8000]"; exit 2; }
+	./$(BIN) serve --dir "$(DIR)" --key "$(KEY)" --data "$(DATA)" \
+		$(if $(ADDR),--addr "$(ADDR)")
+
 # X25519 keypair via OpenSSL, written in the hex form the CLI reads.
 # OpenSSL emits PKCS#8/SPKI DER, whose final 32 bytes are the raw key.
 keys:
@@ -143,4 +149,4 @@ keys:
 clean:
 	rm -rf bin
 
-.PHONY: test test-quiet harness calibrate cnn-warden lint build embed estimate analyze catch formats keys clean
+.PHONY: test test-quiet harness calibrate cnn-warden lint build embed estimate analyze catch serve formats keys clean

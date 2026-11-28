@@ -16,6 +16,7 @@ type CatcherSuite struct {
 }
 
 func TestCatcherSuite(t *testing.T) {
+	t.Parallel()
 	suite.Run(t, &CatcherSuite{})
 }
 

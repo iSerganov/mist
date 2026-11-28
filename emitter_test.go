@@ -23,6 +23,7 @@ type EmitterSuite struct {
 }
 
 func TestEmitterSuite(t *testing.T) {
+	t.Parallel()
 	suite.Run(t, &EmitterSuite{})
 }
 

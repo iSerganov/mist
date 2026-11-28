@@ -145,7 +145,7 @@ func (e *Emitter) begin(ctx context.Context, payload Payload, open func() (input
 // embedTo embeds plain into c, which it closes, writing dst as it goes.
 func (e *Emitter) embedTo(ctx context.Context, c input, dst io.Writer, plain []byte) error {
 	plan := &spanPlan{full: plain, every: e.reseal}
-	if err := e.run(ctx, c, pass{dst: dst, place: plan, frames: frameCount(c.d.Info().DurationUs)}); err != nil {
+	if err := e.run(ctx, single(c), pass{dst: dst, place: plan, frames: frameCount(c.d.Info().DurationUs)}); err != nil {
 		return err
 	}
 	if !plan.complete() {
@@ -158,17 +158,40 @@ func (e *Emitter) embedTo(ctx context.Context, c input, dst io.Writer, plain []b
 // writing anything.
 func (e *Emitter) measure(ctx context.Context, c input) ([]int, error) {
 	var rooms roomLog
-	err := e.run(ctx, c, pass{place: &rooms})
+	err := e.run(ctx, single(c), pass{place: &rooms})
 	return rooms, err
 }
 
-// run is one pass over c, which it closes. A pass with no dst only
-// measures: frames reach its placer, but nothing is embedded, encoded or
-// written.
-func (e *Emitter) run(ctx context.Context, c input, ps pass) error {
-	defer c.close()
+// tracks yields the carriers of one pass in play order, then io.EOF.
+type tracks func() (input, error)
+
+// single yields c alone.
+func single(c input) tracks {
+	done := false
+	return func() (input, error) {
+		if done {
+			return input{}, io.EOF
+		}
+		done = true
+		return c, nil
+	}
+}
+
+// run is one pass over every carrier next yields, each closed once
+// decoded, back to back through one stage: one stream whose timestamps run
+// on across them. A pass with no dst only measures: frames reach its
+// placer, but nothing is embedded, encoded or written.
+func (e *Emitter) run(ctx context.Context, next tracks, ps pass) error {
+	c, err := next()
+	if errors.Is(err, io.EOF) {
+		return fmt.Errorf("%w: nothing to play", ErrInvalidSource)
+	}
+	if err != nil {
+		return err
+	}
 	meta, err := c.d.Metadata()
 	if err != nil {
+		c.close()
 		return carrierErr(err)
 	}
 	ps.e, ps.src, ps.meta = e, c.d.Info(), meta
@@ -177,10 +200,27 @@ func (e *Emitter) run(ctx context.Context, c input, ps pass) error {
 		st = &sampleStage{pass: ps}
 	}
 	defer st.close()
-	if err := decodeEach(ps.src, c.next(ctx), st.push); err != nil {
-		return err
+	for err == nil {
+		if err = play(ctx, c, ps.src, st.push); err == nil {
+			c, err = next()
+		}
 	}
-	return st.finish()
+	if errors.Is(err, io.EOF) {
+		return st.finish()
+	}
+	return err
+}
+
+// play decodes c, which it closes, into push. The encoder was opened for
+// the first track, so a track of another rate or channel count is refused.
+func play(ctx context.Context, c input, first av.AudioInfo, push func(codec.PCM) error) error {
+	defer c.close()
+	info := c.d.Info()
+	if info.SampleRate != first.SampleRate || info.Channels != first.Channels {
+		return fmt.Errorf("%w: a %d Hz %d-channel track cannot follow a %d Hz %d-channel one",
+			ErrCarrier, info.SampleRate, info.Channels, first.SampleRate, first.Channels)
+	}
+	return decodeEach(info, c.next(ctx), push)
 }
 
 // decodeEach decodes the packets next returns, until it reports av.ErrEOF,

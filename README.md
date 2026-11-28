@@ -20,6 +20,11 @@ Output is Ogg Vorbis or any lossless format your FFmpeg can write: FLAC, WAV,
 ALAC, WavPack, TTA, AIFF, CAF and the rest. The extension of `--output` picks
 it, exactly as it does for `ffmpeg`.
 
+`mist serve` goes one step further and runs a small live radio station: a folder
+of tracks streamed as Ogg Vorbis over HTTP, with the current message in every
+8-second frame and an admin API to change it on air. See
+[serve](#serve-a-live-station).
+
 Mist is built for learning: a place to explore steganography, hybrid
 cryptography, and bitstream-level audio embedding in a codebase small enough to
 read in an afternoon. Contributions and design discussion are very welcome.
@@ -39,6 +44,7 @@ read in an afternoon. Contributions and design discussion are very welcome.
     - [formats](#formats)
     - [estimate](#estimate)
     - [analyze](#analyze)
+    - [serve: a live station](#serve-a-live-station)
     - [Interrupting a run](#interrupting-a-run)
   - [Library](#library)
     - [Emitter](#emitter)
@@ -117,6 +123,11 @@ FLAC-in-Ogg.
 - **Go 1.27+**
 - **A C compiler and system FFmpeg**, discoverable via `pkg-config`. All codec
   I/O goes through libav; Mist deliberately adds no other Vorbis or Ogg library.
+  FFmpeg must be built with libvorbis. FFmpeg 7.1 (libavcodec 61.13) or newer is
+  recommended, and CI builds against FFmpeg 9.0. Older builds compile through a
+  fallback but are not tested. Distribution packages lag behind: on Ubuntu, take
+  a current build such as [BtbN's prebuilt FFmpeg](https://github.com/BtbN/FFmpeg-Builds),
+  as CI does.
 
 ```bash
 # macOS
@@ -213,10 +224,10 @@ mist embed -i song.mp3 -d "the eagle lands at dawn" -o song.m4a --out-codec alac
 ```
 
 A lossless output is worth preferring when you have the disk space: it is far
-roomier and very nearly transparent. Measured against the carrier, a FLAC stego
-file scores about 85 dB SDR where the Vorbis path scores about 26 dB — a
-lossless encode adds no loss of its own, and the only change is one step in the
-last bit of one percent of the samples. Run `mist formats` to see every target
+roomier and very nearly transparent. Across the 84 carriers of the last harness
+run, a FLAC stego file averaged 87 dB SDR against the carrier and an Ogg Vorbis
+one 28 dB. A lossless encode adds no loss of its own, and the only change is one
+step in the last bit of one percent of the samples ([Audio quality](#audio-quality)). Run `mist formats` to see every target
 your FFmpeg build can write. An unwritable one — a lossy format other than
 Vorbis, or an extension FFmpeg does not know — fails immediately, before the
 carrier is even read.
@@ -510,13 +521,136 @@ signal-to-distortion against it.
 `analyze` needs a terminal: it refuses to run with its input or output
 redirected.
 
+### serve: a live station
+
+`serve` runs a small radio station. It plays a folder of tracks in a loop as one
+continuous Ogg Vorbis stream over HTTP, and hides a message in that stream that
+only the holder of the private key can read. An admin can change the message
+while the station is on air, without restarting it and without listeners
+reconnecting.
+
+```bash
+make keys                      # writes keys/mist.pub and keys/mist.key
+export MIST_ADMIN_TOKEN=$(openssl rand -hex 16)
+mist serve --dir ~/Music/station --key keys/mist.pub --data "meet at nine"
+```
+
+```
+  mist · serve
+
+  listen      http://[::]:8000/stream.ogg
+  admin       PUT /admin/message
+
+  → on air…
+```
+
+**What it does.**
+
+- **Plays the folder in a loop**, in file-name order. The folder is read again
+  each time round, so a track you add plays from the next round. Files that are
+  not audio are skipped. One encoder plays every track, so a track whose sample
+  rate or channel count differs from the first playable one is skipped too, with
+  a warning on stderr. Convert such files first, for example with
+  `ffmpeg -i in.flac -ar 44100 -ac 2 out.flac`.
+- **Encodes once, for every listener.** The stream is decoded, embedded and
+  encoded once. Every listener reads the same encoded pages, so a listener costs a
+  socket write, not an encode. Nothing after the encoder transcodes, because a
+  second encode would erase the message.
+- **Carries the message in every frame.** The audio is cut into 8-second stego
+  frames, and each frame carries the current message sealed under its own fresh
+  key, as with `embed --reseal`. Each frame can be read on its own. The message
+  must fit one frame: roughly 100 to 180 bytes of text in a Vorbis frame of
+ordinary music.
+- **Plays in real time.** The encoder runs at the pace the audio plays, so the
+  stream is live, not a fast download.
+- **Lets a listener tune in at any moment.** A new listener first receives the
+  codec headers, then audio from the start of the latest stego frame. A recording
+  of any 16 seconds of the stream holds at least one whole frame, and therefore
+  the message. The station keeps only the last two frames, about 16 seconds of
+  audio, in memory. A listener that falls further behind skips ahead to the latest
+  frame start rather than making the server hold more.
+
+**Flags and environment.**
+
+| Flag / variable | Default | Meaning |
+|---|---|---|
+| `--dir` | required | Folder of tracks to play. Subfolders and files that are not audio are skipped |
+| `--key`, `-k` | required | Recipient's public key file (hex, as `embed` writes it) |
+| `--data`, `-d` | required | Message carried until an admin changes it |
+| `--addr` | `:8000` | Address to listen on. Listeners tune in at `/stream.ogg` |
+| `MIST_ADMIN_TOKEN` | required | Bearer token for the admin API. It is an environment variable rather than a flag, so it never appears in a process listing |
+
+`make serve DIR=... KEY=... DATA=... [ADDR=...]` does the same, with
+`MIST_ADMIN_TOKEN` set in the environment.
+
+**Listening.** Any player that plays Icecast-style Ogg streams works:
+
+```bash
+ffplay http://localhost:8000/stream.ogg
+vlc    http://localhost:8000/stream.ogg
+```
+
+Browsers that play Ogg Vorbis can open the URL directly.
+
+**Recovering the message.** The recipient records some of the stream and runs
+`catch` on the recording, or points `catch` at the stream itself:
+
+```bash
+curl -s -m 30 http://localhost:8000/stream.ogg -o heard.ogg
+mist catch --input heard.ogg --key keys/mist.key
+
+mist catch --input http://localhost:8000/stream.ogg --key keys/mist.key --timeout 30s
+```
+
+The frame a listener joins in is incomplete. `catch` says so once and reads
+every whole frame after it.
+
+**Admin API.**
+
+| Request | Body | Responses |
+|---|---|---|
+| `PUT /admin/message` with `Authorization: Bearer <MIST_ADMIN_TOKEN>` | The new message, as plain text, at most 64 KiB | `204` changed · `400` empty body · `401` missing or wrong token · `413` body too large |
+
+```bash
+curl -X PUT -H "Authorization: Bearer $MIST_ADMIN_TOKEN" \
+     --data "plans changed: ten" http://localhost:8000/admin/message
+```
+
+The new message goes out from the next stego frame the encoder starts, never
+part-way through one, so no frame carries half of each. Listeners stay
+connected. A recording made across the change reads the old message from frames
+before it and the new one from frames after it.
+
+**Stopping.** `Ctrl-C` (or `SIGTERM`/`SIGHUP`) flushes the encoder and ends the
+stream. Connected listeners get its last pages, so a recording in progress is a
+complete file; any still sending after 5 seconds are cut off. Then `serve`
+exits 0.
+
+**Limits of this first version.**
+
+- Ogg Vorbis over HTTP, one mount and one rendition. No HLS, RTSP, RTMP or
+  WebRTC yet, and no lossless renditions.
+- One folder source. No crossfade between tracks, no fallback, no Icecast source
+  ingest and no relaying of a remote stream.
+- No resampling, so all tracks must share the first track's rate and channel
+  count.
+- A message too large for a frame is not carried, and nothing reports it. Keep
+  messages short. `mist estimate` on one of the tracks shows the room a frame
+  has (`frame cap`).
+- A track that disappears between the folder being read and it being played
+  stops the station, and so does a folder left with nothing playable.
+- The admin API accepts up to 64 KiB, far more than a frame holds, so a long
+  message is accepted and then never carried.
+- Listeners need no credentials, and the admin API has a single token. Put the
+  station behind a TLS-terminating proxy if the token crosses a network.
+
 ### Interrupting a run
 
-Both commands install a signal handler for `SIGINT`, `SIGTERM` and `SIGHUP`,
-which cancels the context they run under. `catch` stops listening and reports
+Every command installs a signal handler for `SIGINT`, `SIGTERM` and `SIGHUP`,
+which cancels the context it runs under. `catch` stops listening and reports
 whatever it recovered up to that point; `embed` abandons the run without writing
 an output file or any keys, since a half-embedded carrier is of no use to
-anybody. `SIGKILL` cannot be trapped by any process, so it terminates the tool
+anybody; `serve` ends its stream for every listener and goes off air. `SIGKILL` cannot be trapped by any process, so it terminates the tool
 immediately as it would anything else.
 
 ## Library
@@ -556,6 +690,25 @@ reports no duration is treated as live: cancelling `ctx` ends the stream
 cleanly and returns nil. `Embed` refuses such a source with `ErrInvalidSource`,
 because it returns a finished stream. Network reads give up as soon as `ctx` is
 cancelled.
+
+`Broadcast(ctx, program, dst)` is the engine behind `mist serve`. It plays a
+`mist.Program`'s tracks back to back as one continuous Ogg Vorbis stream, and
+asks the program for its message once per stego frame:
+
+```go
+type Program interface {
+	Next(ctx context.Context) (string, error) // next track's path or URL; io.EOF ends
+	Message() mist.Payload                    // payload for the frame about to be written
+}
+
+err = emitter.Broadcast(ctx, program, dst)
+```
+
+Timestamps run on across tracks, so frame indices do too. A message change takes
+effect at the next frame. Every track must share the first one's rate and
+channel count (`ErrCarrier` otherwise), and a lossless target is
+`ErrUnsupportedCodec`. Cancelling `ctx` flushes the stream and returns nil.
+`Message` may be called from a goroutine other than the caller's.
 
 A `Payload` is a type and bytes. `mist.Text(s)`, `mist.Image(b)` and
 `mist.Audio(b)` build the first three; `mist.File(name, b)` also remembers a
@@ -662,8 +815,8 @@ audio simply does not produce many usable ones. A pure
 file that silently carries nothing.
 
 Music, speech, and anything with broadband content are all comfortable carriers.
-As a rough sense of scale, an 8-second frame of ordinary stereo music holds a
-little over a hundred bytes — a sentence or two, not a document. Capacity is
+As a rough sense of scale, an 8-second Vorbis frame of ordinary stereo music
+holds about 100 to 180 bytes — a sentence or two, not a document. Capacity is
 deliberately modest: embedding is confined to the frequencies where it cannot
 be heard, and every extra byte is extra distortion.
 
@@ -690,28 +843,22 @@ becomes q5 (160 kbps nominal). The payload is written only above 6 kHz at a low
 density. Lossless output keeps the carrier's depth as `ffmpeg` would: a 24-bit or
 float source is written at 24 bits wherever the codec allows it.
 
-Measured on a 128 kbps MP3, against a plain FFmpeg transcode of the same
-decoded audio (signal-to-distortion, higher is better), under the earlier rate
-rule (source ×1.5 ABR); the table has not been re-measured since:
+Measured by `make harness` on 84 carriers (the first five minutes of each,
+2026-10-06; full numbers in [REPORT.md](REPORT.md)). SDR is signal-to-distortion
+against the decoded carrier, higher is better. The embedding cost is what the
+message adds on top of Mist's own re-encode with nothing embedded:
 
-| | SDR |
-|---|---|
-| plain transcode, no embedding | 22.75 dB |
-| mist re-encode, no embedding | 22.76 dB |
-| **mist with a message embedded** | **22.58 dB** |
+| Output | Mist output SDR, mean (worst) | Embedding cost, mean (worst) |
+|---|---|---|
+| Ogg Vorbis | 27.6 dB (24.0) | 0.02 dB (0.03) |
+| FLAC | 86.7 dB (35.9) | 0.00 dB (0.01) |
+| WAV | 71.5 dB (35.9) | 0.01 dB (0.02) |
 
-So the message costs under 0.2 dB — the re-encode itself dominates, and that is
-the price of the format, not of the steganography.
-
-A lossless output removes even that. There is no transcode underneath, and the
-only change is one step in the last bit of one percent of the samples:
-
-| | SDR |
-|---|---|
-| **mist FLAC with a message embedded** | **85.1 dB** |
-
-Measured against the same decoded carrier, 20 s of pink noise at 44.1 kHz
-stereo.
+For Vorbis, the re-encode itself dominates; that is the price of the format,
+not of the steganography. A lossless output has no transcode underneath, and
+the only change is one step in the last bit of one percent of the samples. Its
+worst case, 35.9 dB, is a carrier that a plain re-encode with nothing embedded
+already takes to 35.9 dB, so the message adds nothing measurable there.
 
 ## Supported formats
 
@@ -736,8 +883,8 @@ the same protocol:
 |---|---|---|
 | bits live in | quantized residues | PCM sample LSBs |
 | extraction | Huffman-decode, stop before the iMDCT | decode; the samples are unchanged |
-| room in an 8-second frame | ~130 bytes | ~1.7 kB at 44.1 kHz stereo |
-| SDR against the carrier | ~26 dB | ~85 dB |
+| room in an 8-second frame | ~100–180 bytes of music | ~800–900 bytes at 44.1 kHz stereo |
+| SDR against the carrier | ~28 dB mean | ~70–87 dB mean |
 | carrier must be | broadband; tonal audio may not fit | long enough; silence carries nothing |
 | file size | small | large |
 
@@ -755,17 +902,27 @@ stego FLAC to MP3, or even back to Vorbis, destroys the message.
 
 ## Status and limitations
 
-Phase 1 is complete end to end. Crypto, wire framing, the libav cgo layer,
-Vorbis residue parse and rewrite, lossless sample-domain embedding, keyed
-position selection, constant-density embedding, the Emitter, the Catcher, and
-the CLI are all implemented and tested, including multi-frame carriers and live
-streams. The lossless path is verified end to end for FLAC, WAV, ALAC, WavPack,
-TTA, AIFF and CAF.
+Phases 1 and 2 are complete, and Phase 3, the live server, has started.
+
+- **Phase 1:** crypto, wire framing, the libav cgo layer, Vorbis residue parse
+  and rewrite, lossless sample-domain embedding, keyed position selection,
+  constant-density embedding, the Emitter, the Catcher, the CLI and the
+  `make harness` measurement suite. The lossless path is verified end to end for
+  FLAC, WAV, ALAC, WavPack, TTA, AIFF and CAF.
+- **Phase 2:** messages spread over several frames, image, audio and file
+  payloads, real capacity estimates, progress reporting and partial recovery.
+- **Phase 3 so far:** streaming embed in one pass with one frame in memory,
+  re-sealing for late listeners, and `mist serve`, the first station.
+
+What changed release by release is in [CHANGELOG.md](CHANGELOG.md).
 
 Known gaps, all recorded in [CLAUDE.md](CLAUDE.md):
 
 - `EmbedReader` still reads a reader that cannot seek into memory first. Live
   sources belong in `EmbedTo` with a URL.
+- `mist serve` is the first step of the live server: one folder, one Ogg
+  Vorbis mount over HTTP, no crossfade, ingest or other protocols yet. See
+  [serve](#serve-a-live-station).
 - A late listener lines up with a re-sealed stream only in Ogg Vorbis. Lossless
   streams joined midway are not realigned yet.
 - A listener that joins mid-frame cannot align to that frame; it says so once and
@@ -832,6 +989,19 @@ intervals bootstrapped by carrier:
   carrier, so its output ran a few hundred samples longer than ffmpeg's encode on
   41 of the 84 carriers. It now drops them the way ffmpeg does.
 
+**Running a station.** `mist serve` changes who holds what:
+
+- The station encrypts for the recipient, so whoever runs it, and whoever sets
+  the message through the admin API, sees the plaintext. The station needs only
+  the public key, never the private one.
+- The admin token and each new message travel in plain HTTP unless the station
+  sits behind a TLS proxy. Anyone who can read that traffic learns the message,
+  and that the stream carries one.
+- Listeners are anonymous, and the admin endpoint has no rate limit. Keep the
+  admin path off the public internet, or restrict it at the proxy.
+- The stream must reach listeners unchanged. A relay or CDN that transcodes it,
+  even back to Vorbis, destroys the message.
+
 **Known-cover attack.** A warden who has the original carrier, or can get it
 (public music), re-encodes it and diffs. The embedded ±1 changes are exactly the
 difference that finds, in both domains, with certainty. No embedding that changes
@@ -848,25 +1018,32 @@ make catch INPUT=out.flac KEY=keys/mist.key TIMEOUT=30s
 make formats                     # output formats this FFmpeg build can write
 make estimate INPUT=song.mp3 OUTPUT=out.flac   # capacity check, no key needed
 make analyze DIR=~/Music REFERENCE=original.wav  # interactive warden; REFERENCE optional
+MIST_ADMIN_TOKEN=secret make serve DIR=~/Music/station KEY=keys/mist.pub DATA="hello"  # live station on :8000
 make test                        # verbose: -v -race -cover, full tracebacks
 make test LOG=trace              # ...and libav logging turned all the way up
 make test-quiet                  # same run, results only
 make lint                        # golangci-lint run --timeout=5m
+make corpus CORPUS_OUT=/path/outside/repo  # generated PCM corpus plus a sealed holdout
 make harness CORPUS="$CORPUS" CORPUS_MANIFEST=testdata/harness/corpus.example.json
 make cnn-warden CORPUS="$CORPUS" CORPUS_MANIFEST=testdata/harness/corpus.example.json
 make calibrate CORPUS="$CORPUS" CORPUS_MANIFEST=testdata/harness/corpus.example.json
 ```
 
 `make harness` re-encodes every file in `CORPUS` (or a built-in synthetic set
-when it is empty) per output format three ways: with the `ffmpeg` command line
-at its own defaults, which is the clean file a warden would compare against;
-with Mist's own encoder and nothing embedded; and with a hidden message. It
-first checks that Mist's output matches the ffmpeg copy on length, trailing
-digital zeros, sample format and nominal bitrate. Then it reports how well four
-classical detectors, two cross-validated classifiers — one on general
-features, one on second-difference Markov features — and a warden who knows the
-recipient's public key tell the stego copy from each clean one, and how much
-embedding costs in SDR. Point `CORPUS_MANIFEST` at a JSON file of public
+when it is empty) per output format several ways. There is the canonical
+`ffmpeg` encode a warden would compare against: Vorbis at the `-q:a` level Mist
+chose, lossless at the frame size Mist's encoder uses. Then come Mist's own
+encoder with nothing embedded, and Mist with a hidden message. An `ffmpeg`
+encode at its own defaults is reported as a second threat model. It first checks
+that Mist's output matches the canonical copy on length, trailing digital zeros,
+sample format, nominal bitrate and metadata. Then it reports how well each
+detector tells the stego copy from the clean ones: the classical detectors
+(chi-square, SPA, RS, HCF-COM), two cross-validated classifiers (general and
+second-difference Markov features), a frozen rich-feature model, a selection
+test for LSB bias at the positions the public key implies, and a warden who
+knows the recipient's public key. It also reports how much embedding costs in
+SDR. The confirmatory family, the detectors a claim rests on, is fixed:
+HCF-COM, classifier, Markov, key-aware, rich and selection. Point `CORPUS_MANIFEST` at a JSON file of public
 ids, categories and lineage groups (see `testdata/harness/corpus.example.json`)
 so reports never contain local filenames. Without a manifest, carriers are
 renamed `carrier-0001` and grouped as `external`. After `make cnn-warden`, the

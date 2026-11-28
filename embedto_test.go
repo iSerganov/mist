@@ -20,7 +20,10 @@ type EmbedToSuite struct {
 	audioSuite
 }
 
-func TestEmbedToSuite(t *testing.T) { suite.Run(t, new(EmbedToSuite)) }
+func TestEmbedToSuite(t *testing.T) {
+	t.Parallel()
+	suite.Run(t, new(EmbedToSuite))
+}
 
 func (s *EmbedToSuite) SetupTest() { s.requireLibav() }
 
