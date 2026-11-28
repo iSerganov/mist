@@ -62,6 +62,6 @@ func newRootCmd() *cobra.Command {
 		},
 	}
 	root.PersistentFlags().BoolVar(&noColor, "no-color", false, "disable coloured output")
-	root.AddCommand(newEmbedCmd(), newCatchCmd(), newFormatsCmd(), newEstimateCmd(), newAnalyzeCmd())
+	root.AddCommand(newEmbedCmd(), newCatchCmd(), newFormatsCmd(), newEstimateCmd(), newAnalyzeCmd(), newServeCmd())
 	return root
 }

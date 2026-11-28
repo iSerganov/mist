@@ -13,6 +13,7 @@ type PayloadSuite struct {
 }
 
 func TestPayloadSuite(t *testing.T) {
+	t.Parallel()
 	suite.Run(t, &PayloadSuite{})
 }
 

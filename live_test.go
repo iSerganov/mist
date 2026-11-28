@@ -18,7 +18,12 @@ type LiveSuite struct {
 	audioSuite
 }
 
-func TestLiveSuite(t *testing.T) { suite.Run(t, new(LiveSuite)) }
+// TestLiveSuite is the one root suite that does not run in parallel: it
+// asserts that output appears within a deadline while the source is still
+// sending, and on a small CI runner the other suites starved it past that.
+func TestLiveSuite(t *testing.T) {
+	suite.Run(t, new(LiveSuite))
+}
 
 func (s *LiveSuite) SetupTest() { s.requireLibav() }
 

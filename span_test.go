@@ -19,7 +19,10 @@ type SpanSuite struct {
 	audioSuite
 }
 
-func TestSpanSuite(t *testing.T) { suite.Run(t, new(SpanSuite)) }
+func TestSpanSuite(t *testing.T) {
+	t.Parallel()
+	suite.Run(t, new(SpanSuite))
+}
 
 func (s *SpanSuite) requireFormat(name string) {
 	if !av.Available() {

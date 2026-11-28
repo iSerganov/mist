@@ -3,8 +3,8 @@ description: Fetch BtbN's prebuilt shared FFmpeg (libs, headers, pkg-config, CLI
 
 inputs:
   branch:
-    description: FFmpeg release branch; BtbN publishes its latest build.
-    default: "9.0"
+    description: FFmpeg release branch. BtbN publishes the latest build of only a few branches and drops older ones, so a 404 here means bump it.
+    default: "9.1"
 
 runs:
   using: composite

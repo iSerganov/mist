@@ -15,6 +15,7 @@ NewEmitter(pub []byte, opts ...EmitterOption) (*Emitter, error)
     Emitter.EmbedReader(ctx, carrier io.Reader, payload Payload) (io.ReadCloser, error)
     Emitter.EmbedFile(ctx, carrier *os.File, payload Payload) (io.ReadCloser, error)
     Emitter.EmbedTo(ctx, source string, dst io.Writer, payload Payload) error  // streams
+    Emitter.Broadcast(ctx, p Program, dst io.Writer) error  // tracks back to back, Message() per frame
 NewCatcher(priv []byte, opts ...CatcherOption) (*Catcher, error)
     Catcher.Listen(ctx, source string) (<-chan Result, error)
     Catcher.ListenReader(ctx, r io.Reader) (<-chan Result, error)
@@ -95,7 +96,8 @@ libav's own logging defaults to `AV_LOG_FATAL`: failures already reach Go via re
 cmd/mist          cobra CLI: embed / catch / formats / estimate, colour output, signal handling
 emitter.go        NewEmitter, Embed / EmbedReader / EmbedFile → io.ReadCloser
 pipeline.go       the single-pass streaming embed: opening a carrier (path, reader, URL), placers,
-                  decodeEach, packetWriter
+                  decodeEach, packetWriter; run plays a sequence of carriers through one stage
+broadcast.go      Program, Broadcast, livePlan: the message asked for once per frame
 embed.go          encoder open, residueStage (Vorbis half of the pipeline), whole-carrier
                   decode for Analyze
 lossless.go       sampleStage (lossless half of the pipeline) + windower, shared with extract
@@ -134,6 +136,9 @@ internal/trace    what a file shows without decoding it (container, tags, ffprob
                   field-by-field Diff, and the plain ffmpeg CLI encode it is
                   compared against; shared by the harness and Analyze
 internal/dsp      FFT shared by steganalysis and quality
+internal/station  `mist serve`: Folder playlist or a single Track (file or URL), Ogg pageSplitter, pacer, Ring of pages
+                  (headers + audio from the previous frame start), HTTP listen + admin API.
+                  Talks to the core only through mist.Program and its Broadcaster interface
 ```
 
 Root must not import C. Only `internal/av` may use cgo. Crypto and framing must not import `av` or `vorbis`.
@@ -211,7 +216,7 @@ The muxer sets `bits_per_coded_sample` for raw-PCM containers and `bits_per_raw_
 
 Copy packet bytes with `C.CBytes` / `C.GoBytes`. Every `Open*` has a matching `Close`. No finalizers. Custom IO is told it can seek only when a seek on the Go value succeeds (`canSeek`); a non-seekable Ogg reader works, but states no duration. `OpenDemuxer(ctx, url)` registers `ctx` in the same handle table, and libav's interrupt callback polls it during blocking network IO.
 
-`CGO_ENABLED=1` needs system FFmpeg with libvorbis (`pkg-config` must find the four libs). CI takes BtbN's prebuilt shared FFmpeg 9.0 build (libs, headers, pkg-config, CLI, libvorbis) via `.github/actions/ffmpeg` on both lint and test; Ubuntu's packages are years behind.
+`CGO_ENABLED=1` needs system FFmpeg with libvorbis (`pkg-config` must find the four libs). CI takes BtbN's prebuilt shared FFmpeg 9.1 build (libs, headers, pkg-config, CLI, libvorbis) via `.github/actions/ffmpeg` on both lint and test; Ubuntu's packages are years behind.
 
 ## CLI (`cmd/mist`)
 
@@ -220,7 +225,19 @@ mist embed --input <file|url> --data <text> [--key pub] [--output out.flac] [--o
 mist catch --input <file|url> --key <priv> [--timeout 30s] [--out-dir dir] [--partial]
 mist formats
 mist analyze [folder] [--reference original]   # browses subfolders too
+MIST_ADMIN_TOKEN=t mist serve --input <folder|file|url> --key pub --data <text> [--addr :8000]   # listeners at /stream.ogg
 ```
+
+`serve` is build step 1 of the Phase 3 server. One encode feeds a `station.Ring`;
+a listener is a `Cursor` that gets the header pages, then pages from the latest
+frame start, which is the page *before* the one whose granule crosses
+`k*frame.Params.Samples()`, because that page may hold the first half of the
+frame's first packet. The Ring keeps the last two frame starts' worth of pages. A
+cursor behind that jumps ahead and never pins memory. The pacer holds each page
+until its granule is due, and that back-pressure is what keeps the encoder at
+real time. Vorbis only: a lossless late joiner is
+not realigned yet. A message too large for a frame becomes filler, with nothing
+reporting it yet.
 
 Built on cobra. `embed` mints a keypair when `--key` is omitted and writes it
 beside the output (`out.pub` / `out.key`, private mode 0600); keys are hex so
@@ -260,7 +277,7 @@ orders of magnitude more room and only fails on a carrier that is too short.
 
 ## Make targets
 
-`build` (to `bin/mist`), `embed`, `catch`, `formats`, `estimate`, `analyze`, `keys`, `test`, `test-quiet`, `harness`, `calibrate`, `cnn-warden`, `lint`, `clean`.
+`build` (to `bin/mist`), `embed`, `catch`, `serve`, `formats`, `estimate`, `analyze`, `keys`, `test`, `test-quiet`, `harness`, `calibrate`, `cnn-warden`, `lint`, `clean`.
 `analyze` takes `DIR=` and `REFERENCE=`. `calibrate` is `harness` with
 `MIST_HARNESS_CALIBRATION` set to `CALIBRATION=` (default `calibration.json`).
 Recalibrate after changing a detector, a feature vector or the embedder, and
@@ -320,10 +337,11 @@ Follow these without being asked; they are why review comments get made.
 - Doc comments on every exported name, at most five lines. Wrap errors with `%w`.
 - Small interfaces at the consumer (`Embedder`, `Codec`). One-method names end in `-er`.
 - Tests use `github.com/stretchr/testify/suite`: one `*Suite` struct per `_test.go` file, `TestXxxSuite` entry point, every case a method. Assertions via `s.Equal` / `s.NoError` / `s.Require()`. Same package as the code under test (gocue style).
+- Root-package suites call `t.Parallel()` in their `TestXxxSuite` entry point. Serially the root package takes over 10 minutes under `-race`; in parallel the whole `make test-quiet` run stays under 7. A new suite does the same, so it must not touch process-wide state (`t.Setenv`, `os.Chdir`, swapping `os.Stdout`). The exception is `TestLiveSuite`, which waits on the wall clock while a source is still sending: it runs alone, before the parallel ones, because on a small CI runner the others starved it past its deadline.
 - **Table-driven cases inside suite methods**: a `tests := []struct{ title string; ... }` slice plus `s.Run(tc.title, ...)`. Shared fixtures go on an embedded base suite (`audioSuite`), not copied between files.
 - Test the invariant, not the implementation: assert that a wrong key yields nothing, that every whole frame carries the payload, that the length field differs for equal payloads.
 - Skipped tests are the spec for the next implementation pass — fill them, do not delete them.
-- Lint with `make lint` (`golangci-lint run --timeout=5m`). CI is `.github/workflows/ci.yml`, copied from gocue: golangci-lint-action v9 / linter v2.11.4, then `go test -race` with a coverage badge on the `badges` branch. No `.golangci.yml` — default v2 config, same as gocue. CI installs libav + libvorbis so cgo lint and tests compile.
+- Lint with `make lint` (`golangci-lint run --timeout=5m`). CI is `.github/workflows/ci.yml`, copied from gocue: golangci-lint-action v9 / linter v2.14.0, then `go test -race` with a coverage badge on the `badges` branch. No `.golangci.yml` — default v2 config, same as gocue. CI installs libav + libvorbis so cgo lint and tests compile.
 
 ## Non-goals (Phase 1)
 

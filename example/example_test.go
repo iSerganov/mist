@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
+	"time"
 
 	"github.com/iSerganov/mist"
 )
@@ -76,5 +78,36 @@ func Example_catcher() {
 	}
 	if ctx.Err() != nil {
 		fmt.Println("stopped by caller")
+	}
+}
+
+// loop is a mist.Program that plays one track over and over and says the
+// same thing in every frame.
+type loop struct {
+	track string
+	say   mist.Payload
+}
+
+func (l loop) Next(context.Context) (string, error) { return l.track, nil }
+func (l loop) Message() mist.Payload                { return l.say }
+
+// Broadcast plays a Program's tracks as one continuous Ogg Vorbis stream and
+// asks for the message once per stego frame, so it can change on air. A
+// program that never runs out ends when the context does.
+func Example_broadcast() {
+	pub, _, err := mist.GenerateKeyPair()
+	if err != nil {
+		log.Fatal(err)
+	}
+	emitter, err := mist.NewEmitter(pub)
+	if err != nil {
+		log.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	program := loop{track: "/path/to/track.flac", say: mist.Text("on air")}
+	if err := emitter.Broadcast(ctx, program, os.Stdout); err != nil {
+		log.Println(err)
 	}
 }

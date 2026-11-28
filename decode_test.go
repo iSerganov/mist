@@ -17,6 +17,7 @@ type DecodeSuite struct {
 }
 
 func TestDecodeSuite(t *testing.T) {
+	t.Parallel()
 	suite.Run(t, &DecodeSuite{})
 }
 

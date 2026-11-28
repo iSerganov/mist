@@ -20,7 +20,10 @@ type EmbedToSuite struct {
 	audioSuite
 }
 
-func TestEmbedToSuite(t *testing.T) { suite.Run(t, new(EmbedToSuite)) }
+func TestEmbedToSuite(t *testing.T) {
+	t.Parallel()
+	suite.Run(t, new(EmbedToSuite))
+}
 
 func (s *EmbedToSuite) SetupTest() { s.requireLibav() }
 
@@ -31,17 +34,21 @@ type plainWriter struct{ w io.Writer }
 func (p plainWriter) Write(b []byte) (int, error) { return p.w.Write(b) }
 
 // A stream has no end to seek back from. The audio and the message must
-// come out the same whether or not the destination can seek.
+// come out the same whether or not the destination can seek. Lossless
+// output is exact. A Vorbis decode may differ by a few samples between
+// FFmpeg releases (9.1 trims the last Ogg page 56 samples later than 9.0),
+// so it gets slack.
 func (s *EmbedToSuite) TestRoundTripWhetherOrNotTheDestinationSeeks() {
 	tests := []struct {
 		title   string
 		format  string
 		carrier []byte
+		slack   float64 // samples the decoded length may differ by
 	}{
-		{"flac", "flac", s.pcmCarrier(18 * time.Second)},
-		{"wav", "wav", s.pcmCarrier(18 * time.Second)},
-		{"flac with a partial last frame", "flac", s.pcmCarrier(2 * time.Second)},
-		{"ogg vorbis", "ogg", s.pcmCarrier(18 * time.Second)},
+		{"flac", "flac", s.pcmCarrier(18 * time.Second), 0},
+		{"wav", "wav", s.pcmCarrier(18 * time.Second), 0},
+		{"flac with a partial last frame", "flac", s.pcmCarrier(2 * time.Second), 0},
+		{"ogg vorbis", "ogg", s.pcmCarrier(18 * time.Second), 100},
 	}
 	for _, tc := range tests {
 		s.Run(tc.title, func() {
@@ -64,7 +71,7 @@ func (s *EmbedToSuite) TestRoundTripWhetherOrNotTheDestinationSeeks() {
 			for name, out := range map[string][]byte{"seekable": seekable.data, "plain": plain.Bytes()} {
 				got, _, _, err := decodeCarrier(bytes.NewReader(out))
 				s.Require().NoError(err, name)
-				s.Equal(want.NbSamples, got.NbSamples, name)
+				s.InDelta(want.NbSamples, got.NbSamples, tc.slack, name)
 				res := s.extract(priv, out)
 				s.Require().Len(res, 1, name)
 				s.Equal("on air", string(res[0].Payload.Data), name)

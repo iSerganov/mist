@@ -5,6 +5,26 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `mist serve`, the first step of the live server. It plays its `--input`, a
+  folder of tracks in a loop, a single file, or a remote `http(s)` stream
+  relayed live, as one Ogg Vorbis stream over HTTP, encoded once for every listener
+  and paced to real time. The current message is sealed into every 8 s frame. A
+  listener who tunes in gets the codec headers, then audio from the latest frame
+  start, so any 16 s recording holds the message. A listener who falls behind
+  skips ahead rather than making the server hold more audio. Tracks that are not
+  audio, or whose rate or channel count differ from the first, are skipped.
+- `PUT /admin/message`, guarded by the bearer token in `MIST_ADMIN_TOKEN`,
+  changes the message from the next stego frame on, without listeners
+  reconnecting.
+- `Emitter.Broadcast` and `mist.Program`: play a program's tracks back to back
+  as one continuous stream, with frame timestamps running on across tracks, and
+  ask the program for its message once per frame.
+- `make serve` (`INPUT=`, `KEY=`, `DATA=`, `ADDR=`).
+
 ## [1.2.0]
 
 ### Added
