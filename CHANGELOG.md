@@ -9,8 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `mist serve`, the first step of the live server. It plays a folder of tracks
-  in a loop as one Ogg Vorbis stream over HTTP, encoded once for every listener
+- `mist serve`, the first step of the live server. It plays its `--input`, a
+  folder of tracks in a loop, a single file, or a remote `http(s)` stream
+  relayed live, as one Ogg Vorbis stream over HTTP, encoded once for every listener
   and paced to real time. The current message is sealed into every 8 s frame. A
   listener who tunes in gets the codec headers, then audio from the latest frame
   start, so any 16 s recording holds the message. A listener who falls behind
@@ -22,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Emitter.Broadcast` and `mist.Program`: play a program's tracks back to back
   as one continuous stream, with frame timestamps running on across tracks, and
   ask the program for its message once per frame.
-- `make serve` (`DIR=`, `KEY=`, `DATA=`, `ADDR=`).
+- `make serve` (`INPUT=`, `KEY=`, `DATA=`, `ADDR=`).
 
 ## [1.2.0]
 

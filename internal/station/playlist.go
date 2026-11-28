@@ -14,6 +14,23 @@ import (
 // ErrNoTracks means a folder holds no track the station can play.
 var ErrNoTracks = errors.New("station: no playable track")
 
+// Track plays one file or URL, opening it again whenever it ends: a
+// finished file loops, and a live stream that ends is reconnected. One that
+// cannot be opened stops the station.
+type Track string
+
+// Next returns the track.
+func (t Track) Next(context.Context) (string, error) { return string(t), nil }
+
+// NewPlaylist returns a Folder when input is a directory and a Track for
+// anything else, such as a file or an http(s) URL.
+func NewPlaylist(input string, probe ProbeFunc, log *slog.Logger) Playlist {
+	if fi, err := os.Stat(input); err == nil && fi.IsDir() {
+		return NewFolder(input, probe, log)
+	}
+	return Track(input)
+}
+
 // ProbeFunc reports a track's stream facts without decoding it, as
 // mist.Probe does.
 type ProbeFunc func(path string) (mist.Source, error)

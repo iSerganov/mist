@@ -124,10 +124,10 @@ catch: build
 	./$(BIN) catch --input "$(INPUT)" --key "$(KEY)" --timeout "$(TIMEOUT)" \
 		$(if $(OUTDIR),--out-dir "$(OUTDIR)")
 
-# MIST_ADMIN_TOKEN=... make serve DIR=music KEY=keys/mist.pub DATA="hello" [ADDR=:8000]
+# MIST_ADMIN_TOKEN=... make serve INPUT=<folder|file|url> KEY=keys/mist.pub DATA="hello" [ADDR=:8000]
 serve: build
-	@test -n "$(DIR)" -a -n "$(KEY)" -a -n "$(DATA)" || { echo "usage: MIST_ADMIN_TOKEN=<token> make serve DIR=<folder> KEY=<public key> DATA=<text> [ADDR=:8000]"; exit 2; }
-	./$(BIN) serve --dir "$(DIR)" --key "$(KEY)" --data "$(DATA)" \
+	@test -n "$(INPUT)" -a -n "$(KEY)" -a -n "$(DATA)" || { echo "usage: MIST_ADMIN_TOKEN=<token> make serve INPUT=<folder|file|url> KEY=<public key> DATA=<text> [ADDR=:8000]"; exit 2; }
+	./$(BIN) serve --input "$(INPUT)" --key "$(KEY)" --data "$(DATA)" \
 		$(if $(ADDR),--addr "$(ADDR)")
 
 # X25519 keypair via OpenSSL, written in the hex form the CLI reads.

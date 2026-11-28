@@ -136,7 +136,7 @@ internal/trace    what a file shows without decoding it (container, tags, ffprob
                   field-by-field Diff, and the plain ffmpeg CLI encode it is
                   compared against; shared by the harness and Analyze
 internal/dsp      FFT shared by steganalysis and quality
-internal/station  `mist serve`: Folder playlist, Ogg pageSplitter, pacer, Ring of pages
+internal/station  `mist serve`: Folder playlist or a single Track (file or URL), Ogg pageSplitter, pacer, Ring of pages
                   (headers + audio from the previous frame start), HTTP listen + admin API.
                   Talks to the core only through mist.Program and its Broadcaster interface
 ```
@@ -216,7 +216,7 @@ The muxer sets `bits_per_coded_sample` for raw-PCM containers and `bits_per_raw_
 
 Copy packet bytes with `C.CBytes` / `C.GoBytes`. Every `Open*` has a matching `Close`. No finalizers. Custom IO is told it can seek only when a seek on the Go value succeeds (`canSeek`); a non-seekable Ogg reader works, but states no duration. `OpenDemuxer(ctx, url)` registers `ctx` in the same handle table, and libav's interrupt callback polls it during blocking network IO.
 
-`CGO_ENABLED=1` needs system FFmpeg with libvorbis (`pkg-config` must find the four libs). CI takes BtbN's prebuilt shared FFmpeg 9.0 build (libs, headers, pkg-config, CLI, libvorbis) via `.github/actions/ffmpeg` on both lint and test; Ubuntu's packages are years behind.
+`CGO_ENABLED=1` needs system FFmpeg with libvorbis (`pkg-config` must find the four libs). CI takes BtbN's prebuilt shared FFmpeg 9.1 build (libs, headers, pkg-config, CLI, libvorbis) via `.github/actions/ffmpeg` on both lint and test; Ubuntu's packages are years behind.
 
 ## CLI (`cmd/mist`)
 
@@ -225,7 +225,7 @@ mist embed --input <file|url> --data <text> [--key pub] [--output out.flac] [--o
 mist catch --input <file|url> --key <priv> [--timeout 30s] [--out-dir dir] [--partial]
 mist formats
 mist analyze [folder] [--reference original]   # browses subfolders too
-MIST_ADMIN_TOKEN=t mist serve --dir <folder> --key pub --data <text> [--addr :8000]   # listeners at /stream.ogg
+MIST_ADMIN_TOKEN=t mist serve --input <folder|file|url> --key pub --data <text> [--addr :8000]   # listeners at /stream.ogg
 ```
 
 `serve` is build step 1 of the Phase 3 server. One encode feeds a `station.Ring`;
@@ -341,7 +341,7 @@ Follow these without being asked; they are why review comments get made.
 - **Table-driven cases inside suite methods**: a `tests := []struct{ title string; ... }` slice plus `s.Run(tc.title, ...)`. Shared fixtures go on an embedded base suite (`audioSuite`), not copied between files.
 - Test the invariant, not the implementation: assert that a wrong key yields nothing, that every whole frame carries the payload, that the length field differs for equal payloads.
 - Skipped tests are the spec for the next implementation pass — fill them, do not delete them.
-- Lint with `make lint` (`golangci-lint run --timeout=5m`). CI is `.github/workflows/ci.yml`, copied from gocue: golangci-lint-action v9 / linter v2.11.4, then `go test -race` with a coverage badge on the `badges` branch. No `.golangci.yml` — default v2 config, same as gocue. CI installs libav + libvorbis so cgo lint and tests compile.
+- Lint with `make lint` (`golangci-lint run --timeout=5m`). CI is `.github/workflows/ci.yml`, copied from gocue: golangci-lint-action v9 / linter v2.14.0, then `go test -race` with a coverage badge on the `badges` branch. No `.golangci.yml` — default v2 config, same as gocue. CI installs libav + libvorbis so cgo lint and tests compile.
 
 ## Non-goals (Phase 1)
 

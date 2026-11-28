@@ -76,3 +76,32 @@ func (s *PlaylistSuite) TestPlaysOnlyWhatOneEncoderCanTake() {
 		})
 	}
 }
+
+func (s *PlaylistSuite) TestInputDecidesWhatPlays() {
+	f := s.folder(track{"a.wav", 44100, 2})
+	file := filepath.Join(f.dir, "a.wav")
+	tests := []struct {
+		title, input string
+		folder       bool
+	}{
+		{"a directory plays as a folder", f.dir, true},
+		{"a file plays on its own, over and over", file, false},
+		{"a URL plays as a live stream, reopened whenever it ends", "https://radio.example.com/live.m3u8", false},
+		{"a missing path is tried as a track, so opening it reports the error", file + ".gone", false},
+	}
+	for _, tc := range tests {
+		s.Run(tc.title, func() {
+			p := NewPlaylist(tc.input, f.probe, slog.New(slog.DiscardHandler))
+			_, isFolder := p.(*Folder)
+			s.Require().Equal(tc.folder, isFolder)
+			if tc.folder {
+				return
+			}
+			for range 2 {
+				got, err := p.Next(context.Background())
+				s.Require().NoError(err)
+				s.Equal(tc.input, got)
+			}
+		})
+	}
+}

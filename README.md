@@ -21,7 +21,7 @@ ALAC, WavPack, TTA, AIFF, CAF and the rest. The extension of `--output` picks
 it, exactly as it does for `ffmpeg`.
 
 `mist serve` goes one step further and runs a small live radio station: a folder
-of tracks streamed as Ogg Vorbis over HTTP, with the current message in every
+of tracks, a file or a remote stream, served as Ogg Vorbis over HTTP, with the current message in every
 8-second frame and an admin API to change it on air. See
 [serve](#serve-a-live-station).
 
@@ -124,7 +124,7 @@ FLAC-in-Ogg.
 - **A C compiler and system FFmpeg**, discoverable via `pkg-config`. All codec
   I/O goes through libav; Mist deliberately adds no other Vorbis or Ogg library.
   FFmpeg must be built with libvorbis. FFmpeg 7.1 (libavcodec 61.13) or newer is
-  recommended, and CI builds against FFmpeg 9.0. Older builds compile through a
+  recommended, and CI builds against FFmpeg 9.1. Older builds compile through a
   fallback but are not tested. Distribution packages lag behind: on Ubuntu, take
   a current build such as [BtbN's prebuilt FFmpeg](https://github.com/BtbN/FFmpeg-Builds),
   as CI does.
@@ -523,8 +523,8 @@ redirected.
 
 ### serve: a live station
 
-`serve` runs a small radio station. It plays a folder of tracks in a loop as one
-continuous Ogg Vorbis stream over HTTP, and hides a message in that stream that
+`serve` runs a small radio station. It plays a folder of tracks, a single file or
+a remote `http(s)` stream as one continuous Ogg Vorbis stream over HTTP, and hides a message in that stream that
 only the holder of the private key can read. An admin can change the message
 while the station is on air, without restarting it and without listeners
 reconnecting.
@@ -532,7 +532,8 @@ reconnecting.
 ```bash
 make keys                      # writes keys/mist.pub and keys/mist.key
 export MIST_ADMIN_TOKEN=$(openssl rand -hex 16)
-mist serve --dir ~/Music/station --key keys/mist.pub --data "meet at nine"
+mist serve --input ~/Music/station --key keys/mist.pub --data "meet at nine"
+mist serve --input https://radio.example.com/live.m3u8 --key keys/mist.pub --data "meet at nine"
 ```
 
 ```
@@ -546,7 +547,11 @@ mist serve --dir ~/Music/station --key keys/mist.pub --data "meet at nine"
 
 **What it does.**
 
-- **Plays the folder in a loop**, in file-name order. The folder is read again
+- **Plays what `--input` names.** A folder plays in a loop (below). A single
+  file plays over and over. An `http(s)` URL, any stream FFmpeg reads (Icecast,
+  HLS, a plain file on a server), is relayed live; when it ends the station
+  opens it again, and when it cannot be opened the station stops.
+- **Plays a folder in a loop**, in file-name order. The folder is read again
   each time round, so a track you add plays from the next round. Files that are
   not audio are skipped. One encoder plays every track, so a track whose sample
   rate or channel count differs from the first playable one is skipped too, with
@@ -574,13 +579,13 @@ ordinary music.
 
 | Flag / variable | Default | Meaning |
 |---|---|---|
-| `--dir` | required | Folder of tracks to play. Subfolders and files that are not audio are skipped |
+| `--input`, `-i` | required | What to play: a folder (subfolders and files that are not audio are skipped), a file, or an `http(s)` URL |
 | `--key`, `-k` | required | Recipient's public key file (hex, as `embed` writes it) |
 | `--data`, `-d` | required | Message carried until an admin changes it |
 | `--addr` | `:8000` | Address to listen on. Listeners tune in at `/stream.ogg` |
 | `MIST_ADMIN_TOKEN` | required | Bearer token for the admin API. It is an environment variable rather than a flag, so it never appears in a process listing |
 
-`make serve DIR=... KEY=... DATA=... [ADDR=...]` does the same, with
+`make serve INPUT=... KEY=... DATA=... [ADDR=...]` does the same, with
 `MIST_ADMIN_TOKEN` set in the environment.
 
 **Listening.** Any player that plays Icecast-style Ogg streams works:
@@ -630,13 +635,17 @@ exits 0.
 
 - Ogg Vorbis over HTTP, one mount and one rendition. No HLS, RTSP, RTMP or
   WebRTC yet, and no lossless renditions.
-- One folder source. No crossfade between tracks, no fallback, no Icecast source
-  ingest and no relaying of a remote stream.
+- One input, chosen at start. Switching it means restarting `serve`; there is no
+  crossfade between tracks, no fallback and no Icecast source ingest yet. A
+  remote stream that drops mid-read stops the station rather than reconnecting.
 - No resampling, so all tracks must share the first track's rate and channel
   count.
 - A message too large for a frame is not carried, and nothing reports it. Keep
   messages short. `mist estimate` on one of the tracks shows the room a frame
-  has (`frame cap`).
+  has (`frame cap`). Low-bitrate speech can leave no room at all. On a 32 kHz
+  talk-radio HLS stream no frame held even an 8-byte message (78 bytes sealed),
+  so the station played but carried nothing. `mist embed --reseal` on the same
+  source says so loudly; use it to check a stream first.
 - A track that disappears between the folder being read and it being played
   stops the station, and so does a folder left with nothing playable.
 - The admin API accepts up to 64 KiB, far more than a frame holds, so a long
@@ -920,8 +929,8 @@ Known gaps, all recorded in [CLAUDE.md](CLAUDE.md):
 
 - `EmbedReader` still reads a reader that cannot seek into memory first. Live
   sources belong in `EmbedTo` with a URL.
-- `mist serve` is the first step of the live server: one folder, one Ogg
-  Vorbis mount over HTTP, no crossfade, ingest or other protocols yet. See
+- `mist serve` is the first step of the live server: one input (a folder, a file
+  or a remote stream), one Ogg Vorbis mount over HTTP, no crossfade, ingest or other protocols yet. See
   [serve](#serve-a-live-station).
 - A late listener lines up with a re-sealed stream only in Ogg Vorbis. Lossless
   streams joined midway are not realigned yet.
@@ -1018,7 +1027,7 @@ make catch INPUT=out.flac KEY=keys/mist.key TIMEOUT=30s
 make formats                     # output formats this FFmpeg build can write
 make estimate INPUT=song.mp3 OUTPUT=out.flac   # capacity check, no key needed
 make analyze DIR=~/Music REFERENCE=original.wav  # interactive warden; REFERENCE optional
-MIST_ADMIN_TOKEN=secret make serve DIR=~/Music/station KEY=keys/mist.pub DATA="hello"  # live station on :8000
+MIST_ADMIN_TOKEN=secret make serve INPUT=~/Music/station KEY=keys/mist.pub DATA="hello"  # live station on :8000
 make test                        # verbose: -v -race -cover, full tracebacks
 make test LOG=trace              # ...and libav logging turned all the way up
 make test-quiet                  # same run, results only
@@ -1086,7 +1095,7 @@ generates for itself.
 constants, the invariants the stego layer must preserve, and the conventions
 used throughout. Read it before changing anything under `internal/`.
 
-CI runs golangci-lint v2.11.4 and race tests with a coverage badge, matching
+CI runs golangci-lint v2.14.0 and race tests with a coverage badge, matching
 [gocue](https://github.com/iSerganov/gocue).
 
 ## Ethics

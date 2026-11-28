@@ -21,7 +21,7 @@ import (
 const adminTokenEnv = "MIST_ADMIN_TOKEN"
 
 type serveOptions struct {
-	dir, key, message, addr string
+	input, key, message, addr string
 }
 
 func newServeCmd() *cobra.Command {
@@ -29,18 +29,19 @@ func newServeCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Run a live station that hides a message in what it plays",
-		Long: "  Play --dir in a loop as one Ogg Vorbis stream over HTTP, the current\n" +
-			"  message sealed for --key into every 8 s frame. PUT /admin/message with\n" +
-			"  \"Authorization: Bearer $" + adminTokenEnv + "\" changes it from the next frame.",
+		Long: "  Play --input (a folder, a file or an http(s) stream) in a loop as one Ogg\n" +
+			"  Vorbis stream over HTTP, the current message sealed for --key into every\n" +
+			"  8 s frame. PUT /admin/message with \"Authorization: Bearer $" + adminTokenEnv + "\"\n" +
+			"  changes the message from the next frame.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return runServe(cmd.Context(), o) },
 	}
 	f := cmd.Flags()
-	f.StringVar(&o.dir, "dir", "", "folder of tracks to play, in name order")
+	f.StringVarP(&o.input, "input", "i", "", "what to play: a folder (in name order), a file, or an http(s) URL")
 	f.StringVarP(&o.key, "key", "k", "", "recipient public key file")
 	f.StringVarP(&o.message, "data", "d", "", "message to carry until an admin changes it")
 	f.StringVar(&o.addr, "addr", ":8000", "address to listen on")
-	for _, name := range []string{"dir", "key", "data"} {
+	for _, name := range []string{"input", "key", "data"} {
 		_ = cmd.MarkFlagRequired(name)
 	}
 	return cmd
@@ -60,7 +61,7 @@ func runServe(ctx context.Context, o *serveOptions) error {
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	st := station.New(em, station.NewFolder(o.dir, mist.Probe, log), mist.Text(o.message))
+	st := station.New(em, station.NewPlaylist(o.input, mist.Probe, log), mist.Text(o.message))
 	ln, err := net.Listen("tcp", o.addr)
 	if err != nil {
 		return err
